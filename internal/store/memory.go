@@ -217,11 +217,7 @@ func (s *MemoryStore) RecordFiring(batchID, bottleID, zone string, temperature f
 	if !ok {
 		return nil, domain.ErrSampleBottleNotFound
 	}
-	bottleBatch, ok := s.batches[bottle.BatchID]
-	if !ok {
-		return nil, domain.ErrBatchNotFound
-	}
-	if bottleBatch.FormulaVersionID != batch.FormulaVersionID {
+	if bottle.BatchID != batchID {
 		return nil, domain.ErrSampleBottleBatchMismatch
 	}
 	fv, ok := s.formulaVersions[batch.FormulaVersionID]
