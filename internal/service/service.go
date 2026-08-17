@@ -138,6 +138,12 @@ func (s *Service) ListConclusionsByBatch(batchID string) ([]*domain.ReleaseConcl
 // GetPendingBatchesSummary 返回待处理批次摘要，按配方、批次时间排序，包含缺失温区
 func (s *Service) GetPendingBatchesSummary() []PendingBatchSummary {
 	snapshot := s.store.Snapshot()
+	currentFormulaVersions := make(map[string]*domain.FormulaVersion)
+	for _, formulaVersion := range snapshot.FormulaVersions {
+		if formulaVersion.Status == domain.FormulaStatusPublished {
+			currentFormulaVersions[formulaVersion.FormulaName] = formulaVersion
+		}
+	}
 	activeConclusions := make(map[string]bool)
 	for _, conclusion := range snapshot.Conclusions {
 		if conclusion.Active {
@@ -162,7 +168,7 @@ func (s *Service) GetPendingBatchesSummary() []PendingBatchSummary {
 		if activeConclusions[batch.ID] {
 			continue
 		}
-		fv, ok := snapshot.FormulaVersions[batch.FormulaVersionID]
+		fv, ok := currentFormulaVersions[batch.FormulaName]
 		if !ok {
 			continue
 		}
