@@ -144,15 +144,20 @@ func (s *Service) GetPendingBatchesSummary() []PendingBatchSummary {
 			activeConclusions[conclusion.BatchID] = true
 		}
 	}
+	formulaNameByBatch := make(map[string]string)
+	for _, batch := range snapshot.Batches {
+		formulaNameByBatch[batch.ID] = batch.FormulaName
+	}
 	passZonesByBatch := make(map[string]map[string]bool)
 	for _, record := range snapshot.FiringRecords {
 		if record.Result != domain.FireResultPass {
 			continue
 		}
-		if passZonesByBatch[record.BatchID] == nil {
-			passZonesByBatch[record.BatchID] = make(map[string]bool)
+		formulaName := formulaNameByBatch[record.BatchID]
+		if passZonesByBatch[formulaName] == nil {
+			passZonesByBatch[formulaName] = make(map[string]bool)
 		}
-		passZonesByBatch[record.BatchID][record.Zone] = true
+		passZonesByBatch[formulaName][record.Zone] = true
 	}
 	result := make([]PendingBatchSummary, 0)
 	for _, batch := range snapshot.Batches {
@@ -168,7 +173,7 @@ func (s *Service) GetPendingBatchesSummary() []PendingBatchSummary {
 		}
 		var missingZones []string
 		for _, zone := range fv.RequiredZones {
-			if !passZonesByBatch[batch.ID][zone] {
+			if !passZonesByBatch[batch.FormulaName][zone] {
 				missingZones = append(missingZones, zone)
 			}
 		}
