@@ -139,16 +139,16 @@ func (s *MemoryStore) PublishFormulaVersion(id string, now time.Time) (*domain.F
 	if !ok {
 		return nil, domain.ErrFormulaVersionNotFound
 	}
-	for _, other := range s.formulaVersions {
-		if other.ID != fv.ID && other.FormulaName == fv.FormulaName && other.Status == domain.FormulaStatusPublished {
-			other.Status = domain.FormulaStatusSuperseded
-		}
-	}
 	switch fv.Status {
 	case domain.FormulaStatusPublished:
 		return nil, domain.ErrFormulaVersionAlreadyPublished
 	case domain.FormulaStatusSuperseded:
 		return nil, domain.ErrFormulaVersionAlreadySuperseded
+	}
+	for _, other := range s.formulaVersions {
+		if other.ID != fv.ID && other.FormulaName == fv.FormulaName && other.Status == domain.FormulaStatusPublished {
+			other.Status = domain.FormulaStatusSuperseded
+		}
 	}
 	fv.Status = domain.FormulaStatusPublished
 	fv.PublishedAt = &now
