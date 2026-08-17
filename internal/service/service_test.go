@@ -164,6 +164,84 @@ func TestVersionIsolationAndCurrentFormulaQuery(t *testing.T) {
 	}
 }
 
+// TestPublishSupersededVersionLeavesCurrentUnchanged 回归测试：
+// 青釉第二版已发布生效后，再尝试发布被取代的第一版会正常返回失败，
+// 但失败请求不应改变任何版本状态——当前已发布的第二版必须保持 published，
+// 仍可被查询为当前版本，并仍可创建生产批次。
+func TestPublishSupersededVersionLeavesCurrentUnchanged(t *testing.T) {
+	s := setupService()
+	// 创建并发布版本1
+	fv1, err := s.CreateFormulaVersion("青釉", "v1", []string{"低温区"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv1, err = s.PublishFormulaVersion(fv1.ID)
+	if err != nil {
+		t.Fatalf("发布版本1失败: %v", err)
+	}
+	// 创建并发布版本2，版本1应被取代
+	fv2, err := s.CreateFormulaVersion("青釉", "v2", []string{"低温区", "高温区"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv2, err = s.PublishFormulaVersion(fv2.ID)
+	if err != nil {
+		t.Fatalf("发布版本2失败: %v", err)
+	}
+
+	// 尝试再次发布已被取代的版本1，应正常返回失败
+	_, err = s.PublishFormulaVersion(fv1.ID)
+	if err != domain.ErrFormulaVersionAlreadySuperseded {
+		t.Fatalf("再次发布被取代版本应返回 %v，实际 %v", domain.ErrFormulaVersionAlreadySuperseded, err)
+	}
+
+	// 关键断言：失败后版本2必须仍为 published，未被破坏
+	fv2After, _ := s.store.GetFormulaVersion(fv2.ID)
+	if fv2After.Status != domain.FormulaStatusPublished {
+		t.Fatalf("失败请求不应改变当前已发布版本状态，版本2应为 published，实际 %v", fv2After.Status)
+	}
+	// 当前版本列表不应变空，仍应返回版本2
+	current := s.GetCurrentFormulaVersions()
+	if len(current) != 1 || current[0].ID != fv2.ID {
+		t.Fatalf("失败后当前有效版本应仍为版本2，实际 %+v", current)
+	}
+	// 版本2仍可创建生产批次
+	if _, err := s.CreateBatch(fv2.ID); err != nil {
+		t.Fatalf("失败后版本2应仍可创建生产批次，实际 %v", err)
+	}
+	// 版本1仍为 superseded，未被误改回其他状态
+	fv1After, _ := s.store.GetFormulaVersion(fv1.ID)
+	if fv1After.Status != domain.FormulaStatusSuperseded {
+		t.Fatalf("版本1状态应保持 superseded，实际 %v", fv1After.Status)
+	}
+}
+
+// TestRepublishCurrentVersionLeavesOthersUnchanged 回归测试：
+// 重复发布当前已发布版本应返回失败，且不触发对同配方其他版本的副作用。
+func TestRepublishCurrentVersionLeavesOthersUnchanged(t *testing.T) {
+	s := setupService()
+	fv1, _ := s.CreateFormulaVersion("青釉", "v1", []string{"低温区"})
+	fv1, _ = s.PublishFormulaVersion(fv1.ID)
+	fv2, _ := s.CreateFormulaVersion("青釉", "v2", []string{"低温区"})
+	fv2, _ = s.PublishFormulaVersion(fv2.ID)
+	// fv1 已被取代，fv2 为当前已发布版本
+
+	// 重复发布当前版本2，应失败
+	_, err := s.PublishFormulaVersion(fv2.ID)
+	if err != domain.ErrFormulaVersionAlreadyPublished {
+		t.Fatalf("重复发布当前版本应返回 %v，实际 %v", domain.ErrFormulaVersionAlreadyPublished, err)
+	}
+	// 版本1、版本2 状态都不应被改动
+	fv1After, _ := s.store.GetFormulaVersion(fv1.ID)
+	fv2After, _ := s.store.GetFormulaVersion(fv2.ID)
+	if fv1After.Status != domain.FormulaStatusSuperseded {
+		t.Fatalf("版本1状态不应被改动，实际 %v", fv1After.Status)
+	}
+	if fv2After.Status != domain.FormulaStatusPublished {
+		t.Fatalf("版本2状态不应被改动，实际 %v", fv2After.Status)
+	}
+}
+
 func TestCompoundConstraintAndPendingSummary(t *testing.T) {
 	s := setupService()
 	// 两个配方，各创建批次

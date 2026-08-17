@@ -139,16 +139,18 @@ func (s *MemoryStore) PublishFormulaVersion(id string, now time.Time) (*domain.F
 	if !ok {
 		return nil, domain.ErrFormulaVersionNotFound
 	}
-	for _, other := range s.formulaVersions {
-		if other.ID != fv.ID && other.FormulaName == fv.FormulaName && other.Status == domain.FormulaStatusPublished {
-			other.Status = domain.FormulaStatusSuperseded
-		}
-	}
+	// 先校验待发布版本的状态：已发布或已取代时直接失败，不触发任何副作用，
+	// 避免失败请求把同配方的当前已发布版本也错误地标记为 superseded。
 	switch fv.Status {
 	case domain.FormulaStatusPublished:
 		return nil, domain.ErrFormulaVersionAlreadyPublished
 	case domain.FormulaStatusSuperseded:
 		return nil, domain.ErrFormulaVersionAlreadySuperseded
+	}
+	for _, other := range s.formulaVersions {
+		if other.ID != fv.ID && other.FormulaName == fv.FormulaName && other.Status == domain.FormulaStatusPublished {
+			other.Status = domain.FormulaStatusSuperseded
+		}
 	}
 	fv.Status = domain.FormulaStatusPublished
 	fv.PublishedAt = &now
