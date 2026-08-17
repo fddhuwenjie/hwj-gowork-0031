@@ -354,3 +354,73 @@ func TestConclusionHistoryAndStablePendingOrder(t *testing.T) {
 		t.Fatalf("撤回历史或新结论状态错误: %+v", history)
 	}
 }
+
+// TestPendingSummaryBindsToBatchFormulaVersion 验证待办摘要的缺失温区按批次建批时
+// 绑定的配方版本计算，而非当前最新已发布版本；新旧版本的批次互不影响。
+func TestPendingSummaryBindsToBatchFormulaVersion(t *testing.T) {
+	s := setupService()
+	// 青釉 v1：仅要求低温区，发布后建批 B1
+	fv1, _ := s.CreateFormulaVersion("青釉", "v1 仅低温区", []string{"低温区"})
+	fv1, _ = s.PublishFormulaVersion(fv1.ID)
+	batch1, _ := s.CreateBatch(fv1.ID)
+	bottle1, _ := s.AddSampleBottle(batch1.ID, "B1-1")
+	// 在 B1 试烧前发布 v2：新增高温区，v1 被取代
+	fv2, _ := s.CreateFormulaVersion("青釉", "v2 新增高温区", []string{"低温区", "高温区"})
+	fv2, _ = s.PublishFormulaVersion(fv2.ID)
+	// 新批次 B2 绑定 v2
+	batch2, _ := s.CreateBatch(fv2.ID)
+	bottle2, _ := s.AddSampleBottle(batch2.ID, "B2-1")
+
+	// B1 仅登记低温区合格（v1 不要求高温区）
+	if _, err := s.RecordFiring(batch1.ID, bottle1.ID, "低温区", 1200, domain.FireResultPass); err != nil {
+		t.Fatalf("B1 登记低温区失败: %v", err)
+	}
+	// B2 也登记低温区合格，但高温区仍缺
+	if _, err := s.RecordFiring(batch2.ID, bottle2.ID, "低温区", 1200, domain.FireResultPass); err != nil {
+		t.Fatalf("B2 登记低温区失败: %v", err)
+	}
+
+	summary := s.GetPendingBatchesSummary()
+	// 两个批次都未完成，按批次创建时间先后为 B1、B2
+	if len(summary) != 2 {
+		t.Fatalf("待办摘要数量应为2，实际 %d", len(summary))
+	}
+	if summary[0].BatchID != batch1.ID || summary[1].BatchID != batch2.ID {
+		t.Fatalf("批次顺序错误: %+v", summary)
+	}
+
+	// B1 绑定 v1（仅低温区，已合格）→ 不应有缺失温区。
+	// 旧版本按建批时绑定计算，v2 新增的高温区不得算到 B1 头上。
+	if len(summary[0].MissingZones) != 0 {
+		t.Fatalf("B1 应无缺失温区（按 v1 计算），实际 %v", summary[0].MissingZones)
+	}
+	if summary[0].Version != fv1.Version {
+		t.Fatalf("B1 版本号应为 v1(%d)，实际 %d", fv1.Version, summary[0].Version)
+	}
+
+	// B2 绑定 v2（低温区已合格，高温区缺失）→ 仅缺高温区
+	if len(summary[1].MissingZones) != 1 || summary[1].MissingZones[0] != "高温区" {
+		t.Fatalf("B2 缺失温区应仅高温区（按 v2 计算），实际 %v", summary[1].MissingZones)
+	}
+	if summary[1].Version != fv2.Version {
+		t.Fatalf("B2 版本号应为 v2(%d)，实际 %d", fv2.Version, summary[1].Version)
+	}
+
+	// 新批次补齐高温区只改变 B2 自身的摘要，不影响旧批次 B1 的缺失温区，
+	// 证明新旧版本的批次互不影响。两批次均未放行，故仍都在待办中。
+	if _, err := s.RecordFiring(batch2.ID, bottle2.ID, "高温区", 1300, domain.FireResultPass); err != nil {
+		t.Fatalf("B2 登记高温区失败: %v", err)
+	}
+	summary = s.GetPendingBatchesSummary()
+	if len(summary) != 2 {
+		t.Fatalf("两批次均未放行，待办数量应仍为2，实际 %d", len(summary))
+	}
+	// B1 仍按 v1 计算，缺失温区保持为空，不因 B2 的试烧而改变
+	if summary[0].BatchID != batch1.ID || len(summary[0].MissingZones) != 0 {
+		t.Fatalf("B1 缺失温区应保持为空（不受 B2 影响），实际 %v", summary[0].MissingZones)
+	}
+	// B2 按 v2 计算，高温区补齐后缺失温区为空
+	if summary[1].BatchID != batch2.ID || len(summary[1].MissingZones) != 0 {
+		t.Fatalf("B2 缺失温区应已为空（按 v2 计算），实际 %v", summary[1].MissingZones)
+	}
+}
