@@ -322,6 +322,68 @@ func TestConcurrentPublicationAndConclusionAreAtomic(t *testing.T) {
 	}
 }
 
+func TestCrossBatchBottleRejectedAndNoSideEffect(t *testing.T) {
+	s := setupService()
+	// 同一配方版本建立两个生产批次并各自留样
+	fv, _ := s.CreateFormulaVersion("青釉", "测试", []string{"低温区", "高温区"})
+	fv, _ = s.PublishFormulaVersion(fv.ID)
+	batch1, _ := s.CreateBatch(fv.ID)
+	batch2, _ := s.CreateBatch(fv.ID)
+	bottle1, _ := s.AddSampleBottle(batch1.ID, "S-1")
+	bottle2, _ := s.AddSampleBottle(batch2.ID, "S-2")
+
+	batch1Before, _ := s.store.GetBatch(batch1.ID)
+
+	// 给 batch1 登记试烧，却传入 batch2 的留样瓶，应被归属校验拒绝
+	_, err := s.RecordFiring(batch1.ID, bottle2.ID, "低温区", 1200, domain.FireResultPass)
+	if err != domain.ErrSampleBottleBatchMismatch {
+		t.Fatalf("跨批次留样瓶应被拒绝，预期 %v，实际 %v", domain.ErrSampleBottleBatchMismatch, err)
+	}
+
+	// 失败请求不应留下任何试烧记录
+	if got := len(s.store.ListFiringRecordsByBatch(batch1.ID)); got != 0 {
+		t.Fatalf("失败请求不应为 batch1 留下试烧记录，实际 %d 条", got)
+	}
+	if got := len(s.store.ListFiringRecordsByBatch(batch2.ID)); got != 0 {
+		t.Fatalf("失败请求不应为 batch2 留下试烧记录，实际 %d 条", got)
+	}
+
+	// 失败请求不应改变批次状态
+	batch1After, _ := s.store.GetBatch(batch1.ID)
+	if batch1After.Status != batch1Before.Status || batch1After.Status != domain.BatchStatusSampled {
+		t.Fatalf("失败请求不应改变批次状态，before=%v after=%v", batch1Before.Status, batch1After.Status)
+	}
+
+	// 失败请求不应改变待办：batch1 仍缺失全部必需温区
+	var b1Missing []string
+	found := false
+	for _, item := range s.GetPendingBatchesSummary() {
+		if item.BatchID == batch1.ID {
+			found = true
+			b1Missing = item.MissingZones
+		}
+	}
+	if !found {
+		t.Fatalf("失败请求后 batch1 应仍在待办中")
+	}
+	if len(b1Missing) != 2 {
+		t.Fatalf("失败请求不应改变待办缺失温区，预期 2 个，实际 %v", b1Missing)
+	}
+
+	// 对照：使用自身留样瓶应成功，记录归属正确且批次状态转为 testing
+	rec, err := s.RecordFiring(batch1.ID, bottle1.ID, "低温区", 1200, domain.FireResultPass)
+	if err != nil {
+		t.Fatalf("使用自身留样瓶登记试烧应成功，实际 %v", err)
+	}
+	if rec.BatchID != batch1.ID || rec.BottleID != bottle1.ID {
+		t.Fatalf("试烧记录归属错误: %+v", rec)
+	}
+	batch1Final, _ := s.store.GetBatch(batch1.ID)
+	if batch1Final.Status != domain.BatchStatusTesting {
+		t.Fatalf("登记试烧后状态应为 testing，实际 %v", batch1Final.Status)
+	}
+}
+
 func TestConclusionHistoryAndStablePendingOrder(t *testing.T) {
 	s := setupService()
 	fv, _ := s.CreateFormulaVersion("青釉", "", []string{"低温区"})
